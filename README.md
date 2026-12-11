@@ -140,6 +140,12 @@ With `grayscale: true` the component uses [GxEPD2_4G](https://github.com/ZinggJM
 
 Tip: TrueType fonts with their own hinting (e.g. Roboto from Google Fonts) are only hinted vertically when anti-aliased, so vertical stems can land between pixels and some letters look thinner than others. A copy of the font with the hinting instructions removed makes FreeType use its auto-hinter, which snaps all stems to whole pixels.
 
+> **Warning — not for continuous use.** The GxEPD2_4G white waveform is not DC balanced
+> (net 9 frames per refresh). With frequent refreshes (e.g. every 5 minutes) residual
+> charge builds up in the panel; after about a week (~1000 refreshes) grey bands and
+> washed-out black/white appeared. Black/white mode plus [panel cleaning](#panel-cleaning)
+> brought the panel back. Use greyscale only for occasional updates.
+
 Trade-offs: every update is a greyscale full refresh (≈2.5 s instead of ≈1.2 s), the frame buffer doubles, and fonts with `bpp: 2` need twice the flash. For white text on a black area pass the background colour, e.g. `it.printf(x, y, font, COLOR_OFF, COLOR_ON, TextAlign::TOP_LEFT, "…")`, otherwise anti-aliased edges are blended against white.
 
 ### Refresh speed
@@ -147,6 +153,30 @@ Trade-offs: every update is a greyscale full refresh (≈2.5 s instead of ≈1.2
 A full refresh takes roughly 3–5 seconds. During refresh, the display cycles through black and white flashes — this is normal for e-ink. A minimum `update_interval` of `60s` is recommended to avoid excessive wear on the panel.
 
 On a cold boot (power-on, reset, flashing) the component clears the panel to white once during `setup()`. When the ESP32 wakes from deep sleep, this blank frame is skipped: the previous image stays visible until the first `update()` replaces it in a single refresh.
+
+### Panel cleaning
+
+The regular full update uses the panel's fast OTP waveform (forced 90 °C, ~1.2 s).
+Black↔white cycles with the normal, temperature-compensated waveform (long flashing
+phases, ~10 s per cycle) clean the panel of residual charge and ghosting. Black/white
+mode only.
+
+```yaml
+display:
+  - platform: gdey075t7_gxepd2
+    id: epd
+    clean_cycles: 3        # on every cold boot (power on, reset, flashing); default 0 = off
+```
+
+Or on demand from a lambda, e.g. once a night before the regular update:
+
+```yaml
+- lambda: 'id(epd).clean(5);'   # 5 cycles, ends on white
+- component.update: epd
+```
+
+`clean()` powers the panel off afterwards. In greyscale mode it does nothing and logs a
+warning.
 
 ### PSRAM
 

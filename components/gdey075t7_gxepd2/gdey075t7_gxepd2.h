@@ -19,9 +19,20 @@ namespace gdey075t7_gxepd2 {
 
 #ifdef USE_GDEY075T7_GRAYSCALE
 // 4 grey levels (2 bit per pixel); full refresh uses the greyscale waveform.
-using GDEY075T7Epd = GxEPD2_4G_4G<GxEPD2_750_GDEY075T7, GxEPD2_750_GDEY075T7::HEIGHT / 2>;
+// WARNING: the GxEPD2_4G white LUT is not DC balanced (net 9 frames per refresh),
+// residual charge builds up with frequent refreshes (grey bands after ~1000).
+using GDEY075T7Panel = GxEPD2_750_GDEY075T7;
+using GDEY075T7Epd = GxEPD2_4G_4G<GDEY075T7Panel, GDEY075T7Panel::HEIGHT / 2>;
 #else
-using GDEY075T7Epd = GxEPD2_BW<GxEPD2_750_GDEY075T7, GxEPD2_750_GDEY075T7::HEIGHT / 2>;
+// GxEPD2 refreshes this panel with its fast full update (OTP waveform at a forced
+// 90 °C, ~1.2 s, short flashing). clean_refresh() adds one refresh with the normal,
+// temperature-compensated OTP waveform (long flashing phases) to clean the panel.
+class GDEY075T7Panel : public GxEPD2_750_GDEY075T7 {
+ public:
+  using GxEPD2_750_GDEY075T7::GxEPD2_750_GDEY075T7;
+  void clean_refresh(uint8_t value);  // whole screen: 0xFF = white, 0x00 = black
+};
+using GDEY075T7Epd = GxEPD2_BW<GDEY075T7Panel, GDEY075T7Panel::HEIGHT / 2>;
 #endif
 
 class GDEY075T7GxEPD2 : public display::DisplayBuffer {
@@ -38,6 +49,14 @@ class GDEY075T7GxEPD2 : public display::DisplayBuffer {
     this->light_edges_ = light;
 #endif
   }
+
+  // Black/white mode only: on cold boot (power on / reset, not deep-sleep wake)
+  // run this many black->white cycles with the thorough waveform (0 = off).
+  void set_clean_cycles(uint8_t cycles) { this->clean_cycles_ = cycles; }
+  // Run `cycles` black->white cycles with the thorough waveform now (e.g. once a
+  // night from a lambda: id(epd).clean(5)). Ends on white; the next update()
+  // draws the content. Black/white mode only (no-op with a warning otherwise).
+  void clean(uint8_t cycles);
 
   void setup() override;
   void update() override;
@@ -84,6 +103,7 @@ class GDEY075T7GxEPD2 : public display::DisplayBuffer {
   bool light_edges_{false};
 #endif
 
+  uint8_t clean_cycles_{0};
   GDEY075T7Epd *epd_{nullptr};
 };
 

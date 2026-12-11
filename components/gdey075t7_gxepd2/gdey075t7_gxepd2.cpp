@@ -8,6 +8,27 @@ namespace gdey075t7_gxepd2 {
 
 static const char *const TAG = "gdey075t7_gxepd2";
 
+#ifndef USE_GDEY075T7_GRAYSCALE
+void GDEY075T7Panel::clean_refresh(uint8_t value) {
+  // Public API: initialises the controller (power on, OTP LUT) and writes the new frame.
+  this->writeScreenBuffer(value);
+  // Previous frame = inverse, so every pixel makes a full transition.
+  this->_writeCommand(0x10);
+  this->_startTransfer();
+  for (uint32_t i = 0; i < uint32_t(WIDTH) * uint32_t(HEIGHT) / 8; i++)
+    this->_transfer(static_cast<uint8_t>(~value));
+  this->_endTransfer();
+  // Normal OTP waveform: no forced temperature, use the internal sensor
+  // (the regular update forces 90 °C for the fast waveform and sets this again).
+  this->_writeCommand(0xE0);  // CCSET
+  this->_writeData(0x00);     // TSFIX off
+  this->_writeCommand(0x41);  // TSE
+  this->_writeData(0x00);     // internal temperature sensor
+  this->_writeCommand(0x12);  // display refresh
+  this->_waitWhileBusy("clean_refresh", 4000);
+}
+#endif
+
 void GDEY075T7GxEPD2::setup() {
   ESP_LOGCONFIG(TAG, "Setting up GDEY075T7 GxEPD2 display");
 
@@ -19,7 +40,7 @@ void GDEY075T7GxEPD2::setup() {
 
   this->epd_ =
       new GDEY075T7Epd(
-          GxEPD2_750_GDEY075T7(
+          GDEY075T7Panel(
               this->cs_pin_->get_pin(),
               this->dc_pin_->get_pin(),
               this->reset_pin_->get_pin(),
@@ -42,11 +63,37 @@ void GDEY075T7GxEPD2::setup() {
     return;
   }
 
+#ifndef USE_GDEY075T7_GRAYSCALE
+  // Cold boot with cleaning: alternate black/white with the thorough waveform.
+  // Ends on white, so the blank frame below is not needed.
+  if (this->clean_cycles_ > 0) {
+    this->clean(this->clean_cycles_);
+    return;
+  }
+#endif
+
   // Cold boot: initial blank frame so the panel starts in a known state.
   this->epd_->firstPage();
   do {
     this->epd_->fillScreen(GxEPD_WHITE);
   } while (this->epd_->nextPage());
+}
+
+void GDEY075T7GxEPD2::clean(uint8_t cycles) {
+  if (this->epd_ == nullptr || cycles == 0) return;
+#ifdef USE_GDEY075T7_GRAYSCALE
+  ESP_LOGW(TAG, "Panel cleaning is only available in black/white mode");
+#else
+  const uint32_t start = millis();
+  for (uint8_t i = 0; i < cycles; i++) {
+    this->epd_->epd2.clean_refresh(0x00);
+    this->epd_->epd2.clean_refresh(0xFF);
+  }
+  // Never leave the panel under drive voltage between refreshes (the regular
+  // update powers off by itself; the next one may come minutes later).
+  this->epd_->powerOff();
+  ESP_LOGI(TAG, "Panel cleaning: %u cycles in %u ms", cycles, (unsigned) (millis() - start));
+#endif
 }
 
 void GDEY075T7GxEPD2::dump_config() {
@@ -55,6 +102,8 @@ void GDEY075T7GxEPD2::dump_config() {
   ESP_LOGCONFIG(TAG, "  Mode: 4-level greyscale (GxEPD2_4G), edges: %s", this->light_edges_ ? "light" : "normal");
 #else
   ESP_LOGCONFIG(TAG, "  Mode: black/white");
+  if (this->clean_cycles_ > 0)
+    ESP_LOGCONFIG(TAG, "  Cleaning on cold boot: %u cycles", this->clean_cycles_);
 #endif
   LOG_UPDATE_INTERVAL(this);
   if (this->cs_pin_ != nullptr) {

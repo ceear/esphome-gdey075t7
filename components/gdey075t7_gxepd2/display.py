@@ -17,6 +17,7 @@ CONF_CLK_PIN = "clk_pin"
 CONF_MOSI_PIN = "mosi_pin"
 CONF_GRAYSCALE = "grayscale"
 CONF_GRAYSCALE_EDGES = "grayscale_edges"
+CONF_CLEAN_CYCLES = "clean_cycles"
 
 # 4-level greyscale needs ZinggJM/GxEPD2_4G (not in the PlatformIO registry, pinned commit)
 GXEPD2_4G_REPO = "https://github.com/ZinggJM/GxEPD2_4G.git#de006169dba1d905f618d70423f0e1a9215b20c7"
@@ -37,6 +38,12 @@ def _validate_arduino(config):
     return config
 
 
+def _validate_clean(config):
+    if config[CONF_GRAYSCALE] and config[CONF_CLEAN_CYCLES] > 0:
+        raise cv.Invalid("clean_cycles is only available in black/white mode (grayscale: false)")
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     display.FULL_DISPLAY_SCHEMA.extend(
         {
@@ -52,9 +59,13 @@ CONFIG_SCHEMA = cv.All(
             #   normal: 1/3 -> light grey, 2/3 -> dark grey   (smoothest, looks bolder on the panel)
             #   light:  1/3 -> white,      2/3 -> light grey  (slimmer strokes, still smooth)
             cv.Optional(CONF_GRAYSCALE_EDGES, default="normal"): cv.one_of("normal", "light", lower=True),
+            # Black/white only: black<->white cycles with the thorough waveform on
+            # cold boot (power on / reset / flashing, not on deep-sleep wake). 0 = off.
+            cv.Optional(CONF_CLEAN_CYCLES, default=0): cv.int_range(min=0, max=10),
         }
     ).extend(cv.polling_component_schema("60s")),
     _validate_arduino,
+    _validate_clean,
 )
 
 async def to_code(config):
@@ -72,6 +83,8 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     if config[CONF_GRAYSCALE] and config[CONF_GRAYSCALE_EDGES] == "light":
         cg.add(var.set_light_edges(True))
+    if config[CONF_CLEAN_CYCLES] > 0:
+        cg.add(var.set_clean_cycles(config[CONF_CLEAN_CYCLES]))
 
     await display.register_display(var, config)
 
